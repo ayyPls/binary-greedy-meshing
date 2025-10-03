@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Binary greedy meshing for voxelized blocks of scale</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+        }
+
+        #visibilityButton {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+        }
+
+        #trianglesCount {
+            position: absolute;
+            top: 50px;
+            left: 20px;
+        }
+    </style>
+</head>
+
+<body>
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.153.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.153.0/examples/jsm/",
+                "three/examples/": "https://cdn.jsdelivr.net/npm/three@0.153.0/examples/"
+            }
+        }
+    </script>
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js"
+        let scene, camera, renderer, controls;
+        // NOTE: take a half of minimal block scale?
+        const voxelSize = 0.5;
+        // NOTE: grid size values are in amount of blocks of size "voxelSize"
+        const gridX = 20;
+        const gridY = 20;
+        const gridZ = 20;
+        scene = new THREE.Scene()
+        scene.add(new THREE.AxesHelper(1.0))
+        scene.background = new THREE.Color(0x87CEEB)
+        camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000)
+        camera.position.set(8, 8, 8)
+        renderer = new THREE.WebGLRenderer({ antialias: true })
+        renderer.setSize(window.innerWidth, window.innerHeight)
+        document.body.appendChild(renderer.domElement)
+        controls = new OrbitControls(camera, renderer.domElement)
+        const ambientLight = new THREE.AmbientLight(0x404040, 0.6)
+        render()
+        function render() {
+            requestAnimationFrame(render);
+            controls.update();
+            renderer.render(scene, camera);
+        }
+        const voxelModelMaterial = new THREE.MeshBasicMaterial({
+            vertexColors: true,
+            // wireframe: true,
+            color: 'blue',
+            // NOTE: fix to show only front side
+            side: THREE.FrontSide, // Только лицевые стороны
+            // side: THREE.DoubleSide,
+        });
+        const blocks = [
+            { center: [4, 4, 4], size: [5, 4, 5] }, // Центральный куб
+            { center: [1, 1, 1], size: [2, 2, 2] }, // Меньший куб в углу
+            { center: [6, 6, 6], size: [2, 4, 2] }, // Прямоугольный блок
+            { center: [2, 6, 2], size: [2, 2, 2] }  // Дополнительный куб
+        ];
+
+        class VoxelsBitmap {
+            bitmap = null
+            gridX = 0
+            gridY = 0
+            gridZ = 0
+            voxelSize = 1.0
+            constructor(blocks, sizeX = 0, sizeY = 0, sizeZ = 0, voxelSize = 1.0) {
+                this.gridX = sizeX
+                this.gridY = sizeY
+                this.gridZ = sizeZ
+                this.voxelSize = voxelSize
+                this.bitmap = new Uint8Array(this.gridX * this.gridY * this.gridZ)
+                this.generateVoxelBitmap(blocks)
+            }
+
+            async generateVoxelBitmap(blocks = []) {
+                for (const { center, size } of blocks) {
+                    const [cx, cy, cz] = center
+                    const [sx, sy, sz] = size
+
+                    const xMin = cx - sx / 2;
+                    const xMax = cx + sx / 2;
+                    const yMin = cy - sy / 2;
+                    const yMax = cy + sy / 2;
+                    const zMin = cz - sz / 2;
+                    const zMax = cz + sz / 2;
+
+                    const iMin = Math.floor(xMin / voxelSize);
+                    const iMax = Math.ceil(xMax / voxelSize);
+                    const jMin = Math.floor(yMin / voxelSize);
+                    const jMax = Math.ceil(yMax / voxelSize);
+                    const kMin = Math.floor(zMin / voxelSize);
+                    const kMax = Math.ceil(zMax / voxelSize);
+
+                    for (let i = iMin; i <= iMax; i++) {
+                        if (i < 0 || i >= this.gridX) continue;
+
+                        for (let j = jMin; j <= jMax; j++) {
+                            if (j < 0 || j >= this.gridY) continue;
+
+                            for (let k = kMin; k <= kMax; k++) {
+                                if (k < 0 || k >= this.gridZ) continue;
+
+                                const voxelCenterX = (i + 0.5) * voxelSize;
+                                const voxelCenterY = (j + 0.5) * voxelSize;
+                                const voxelCenterZ = (k + 0.5) * voxelSize;
+
+                                if (voxelCenterX >= xMin && voxelCenterX < xMax &&
+                                    voxelCenterY >= yMin && voxelCenterY < yMax &&
+                                    voxelCenterZ >= zMin && voxelCenterZ < zMax) {
+
+                                    const index = i + j * this.gridX + k * this.gridX * this.gridY;
+                                    this.bitmap[index] = 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            getVoxel(i, j, k) {
+                if (i < 0 || i >= this.gridX || j < 0 || j >= this.gridY || k < 0 || k >= this.gridZ) {
+                    return 0;
+                }
+                return this.bitmap[i + j * this.gridX + k * this.gridX * this.gridY];
+            }
+            async greedyMeshing() {
+                const vertices = [];
+                const faces = [];
+                const colors = [];
+
+                // Вспомогательная функция для проверки вокселя
+
+
+                // Функция для добавления грани с правильным порядком вершин
+                function addQuad(vertices, faces, colors, v0, v1, v2, v3, normal, color) {
+                    const baseIndex = vertices.length / 3;
+
+                    // Добавляем вершины в правильном порядке (против часовой стрелки)
+                    vertices.push(
+                        v0[0], v0[1], v0[2],
+                        v1[0], v1[1], v1[2],
+                        v2[0], v2[1], v2[2],
+                        v3[0], v3[1], v3[2]
+                    );
+
+                    // Добавляем индексы для двух треугольников (против часовой стрелки)
+                    faces.push(
+                        baseIndex, baseIndex + 1, baseIndex + 2,
+                        baseIndex, baseIndex + 2, baseIndex + 3
+                    );
+
+                    // Добавляем цвета для каждой вершины
+                    for (let i = 0; i < 4; i++) {
+                        colors.push(color.r, color.g, color.b);
+                    }
+                }
+
+                // Проходим по всем осям и направлениям
+                const directions = [
+                    { axis: 'x', dir: 1, u: 'y', v: 'z', normal: [1, 0, 0] },
+                    { axis: 'x', dir: -1, u: 'y', v: 'z', normal: [-1, 0, 0] },
+                    { axis: 'y', dir: 1, u: 'x', v: 'z', normal: [0, 1, 0] },
+                    { axis: 'y', dir: -1, u: 'x', v: 'z', normal: [0, -1, 0] },
+                    { axis: 'z', dir: 1, u: 'x', v: 'y', normal: [0, 0, 1] },
+                    { axis: 'z', dir: -1, u: 'x', v: 'y', normal: [0, 0, -1] }
+                ];
+
+                for (const { axis, dir, u, v, normal } of directions) {
+                    const mainAxis = axis;
+                    const mainDir = dir;
+                    const uAxis = u;
+                    const vAxis = v;
+
+                    // Определяем индексы осей
+                    const axisIndex = { x: 0, y: 1, z: 2 }[mainAxis];
+                    const uIndex = { x: 0, y: 1, z: 2 }[uAxis];
+                    const vIndex = { x: 0, y: 1, z: 2 }[vAxis];
+
+                    // Проходим по каждому слою вдоль главной оси
+                    for (let mainPos = 0; mainPos < (axisIndex === 0 ? this.gridX : axisIndex === 1 ? this.gridY : this.gridZ); mainPos++) {
+                        // Создаем маску для текущего слоя
+                        const mask = [];
+                        const uSize = uIndex === 0 ? this.gridX : uIndex === 1 ? this.gridY : this.gridZ;
+                        const vSize = vIndex === 0 ? this.gridX : vIndex === 1 ? this.gridY : this.gridZ;
+
+                        for (let vPos = 0; vPos < vSize; vPos++) {
+                            for (let uPos = 0; uPos < uSize; uPos++) {
+                                // Создаем координаты вокселя
+                                const coords = [0, 0, 0];
+                                coords[axisIndex] = mainPos;
+                                coords[uIndex] = uPos;
+                                coords[vIndex] = vPos;
+
+                                // Создаем координаты соседнего вокселя
+                                const neighborCoords = [...coords];
+                                neighborCoords[axisIndex] = mainPos + mainDir;
+
+                                const currentVoxel = this.getVoxel(coords[0], coords[1], coords[2]);
+                                const neighborVoxel = this.getVoxel(neighborCoords[0], neighborCoords[1], neighborCoords[2]);
+
+                                // Если текущий воксель заполнен, а соседний пустой - создаем грань
+                                if (currentVoxel === 1 && neighborVoxel === 0) {
+                                    mask.push({ u: uPos, v: vPos, processed: false });
+                                } else {
+                                    mask.push(null);
+                                }
+                            }
+                        }
+
+                        // Greedy Meshing: объединяем прямоугольники
+                        for (let v = 0; v < vSize; v++) {
+                            for (let u = 0; u < uSize;) {
+                                const index = u + v * uSize;
+                                const cell = mask[index];
+
+                                if (cell && !cell.processed) {
+                                    let width = 1;
+                                    let height = 1;
+
+                                    // Определяем ширину
+                                    while (u + width < uSize &&
+                                        mask[index + width] &&
+                                        !mask[index + width].processed) {
+                                        width++;
+                                    }
+
+                                    // Определяем высоту
+                                    let canExtend = true;
+                                    while (v + height < vSize && canExtend) {
+                                        for (let w = 0; w < width; w++) {
+                                            const checkIndex = (u + w) + (v + height) * uSize;
+                                            if (!mask[checkIndex] || mask[checkIndex].processed) {
+                                                canExtend = false;
+                                                break;
+                                            }
+                                        }
+                                        if (canExtend) height++;
+                                    }
+
+                                    // Помечаем как обработанные
+                                    for (let h = 0; h < height; h++) {
+                                        for (let w = 0; w < width; w++) {
+                                            const markIndex = (u + w) + (v + h) * uSize;
+                                            if (mask[markIndex]) {
+                                                mask[markIndex].processed = true;
+                                            }
+                                        }
+                                    }
+
+                                    // Создаем вершины для грани
+                                    const pos = [0, 0, 0];
+                                    pos[axisIndex] = mainPos + (mainDir > 0 ? 1 : 0);
+                                    pos[uIndex] = u;
+                                    pos[vIndex] = v;
+
+                                    const du = [0, 0, 0];
+                                    du[uIndex] = width;
+
+                                    const dv = [0, 0, 0];
+                                    dv[vIndex] = height;
+
+                                    // Определяем 4 вершины грани в правильном порядке
+                                    let v0, v1, v2, v3;
+
+                                    if (mainDir > 0) {
+                                        // Для положительного направления
+                                        v0 = [pos[0], pos[1], pos[2]];
+                                        v1 = [pos[0] + du[0], pos[1] + du[1], pos[2] + du[2]];
+                                        v2 = [pos[0] + du[0] + dv[0], pos[1] + du[1] + dv[1], pos[2] + du[2] + dv[2]];
+                                        v3 = [pos[0] + dv[0], pos[1] + dv[1], pos[2] + dv[2]];
+                                    } else {
+                                        // Для отрицательного направления меняем порядок вершин
+                                        v0 = [pos[0], pos[1], pos[2]];
+                                        v3 = [pos[0] + du[0], pos[1] + du[1], pos[2] + du[2]];
+                                        v2 = [pos[0] + du[0] + dv[0], pos[1] + du[1] + dv[1], pos[2] + du[2] + dv[2]];
+                                        v1 = [pos[0] + dv[0], pos[1] + dv[1], pos[2] + dv[2]];
+                                    }
+
+                                    // Цвет в зависимости от направления
+                                    const color = new THREE.Color();
+                                    if (axisIndex === 0) {
+                                        color.setRGB(mainDir > 0 ? 1 : 0.8, 0.5, 0.5); // X
+                                    } else if (axisIndex === 1) {
+                                        color.setRGB(0.5, mainDir > 0 ? 1 : 0.8, 0.5); // Y
+                                    } else {
+                                        color.setRGB(0.5, 0.5, mainDir > 0 ? 1 : 0.8); // Z
+                                    }
+                                    const edge1 = new THREE.Vector3().fromArray(v1).sub(new THREE.Vector3().fromArray(v0));
+                                    const edge2 = new THREE.Vector3().fromArray(v2).sub(new THREE.Vector3().fromArray(v0));
+                                    const faceNormal = new THREE.Vector3().crossVectors(edge1, edge2).normalize();
+
+                                    const expectedNormal = new THREE.Vector3(...normal);
+
+                                    // If normals are opposite, swap winding
+                                    if (faceNormal.dot(expectedNormal) < 0) {
+                                        [v1, v3] = [v3, v1];
+                                    }
+                                    addQuad(vertices, faces, colors, v0, v1, v2, v3, normal, color);
+
+                                    u += width;
+                                } else {
+                                    u++;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                return { vertices, faces, colors };
+            }
+            async createVoxelMesh(greedyData) {
+                const geometry = new THREE.BufferGeometry();
+
+                // Масштабируем вершины согласно размеру вокселя
+                const scaledVertices = greedyData.vertices.map(v => v * this.voxelSize);
+
+                // Создаем атрибуты
+                geometry.setAttribute('position', new THREE.Float32BufferAttribute(scaledVertices, 3));
+                geometry.setAttribute('color', new THREE.Float32BufferAttribute(greedyData.colors, 3));
+                geometry.setIndex(greedyData.faces);
+
+                // Вычисляем нормали
+                geometry.computeVertexNormals();
+
+                // Проверяем, что нормали направлены наружу
+                const positionAttribute = geometry.getAttribute('position');
+                const normalAttribute = geometry.getAttribute('normal');
+
+                const mesh = new THREE.Mesh(geometry, voxelModelMaterial);
+                return mesh;
+            }
+        }
+
+        const voxelsBitMap = new VoxelsBitmap(blocks, gridX, gridY, gridZ, voxelSize)
+        voxelsBitMap.generateVoxelBitmap().then(async () => {
+            const greedyMeshGeometryData = await voxelsBitMap.greedyMeshing()
+            const greedyVoxelMesh = await voxelsBitMap.createVoxelMesh(greedyMeshGeometryData, voxelSize)
+            // greedyVoxelMesh.position.set(-gridX * voxelSize / 2, -gridY * voxelSize / 2, -gridZ * voxelSize / 2)
+            scene.add(greedyVoxelMesh)
+        })
+
+        let group = new THREE.Group()
+        const blockMaterial = new THREE.MeshBasicMaterial({
+            color: 'red',
+            transparent: true,
+            opacity: 0.5,
+            visible: false,
+            // wireframe: true,
+        })
+        for (const { center, size } of blocks) {
+            const g = new THREE.BoxGeometry(...size)
+            const mesh = new THREE.Mesh(g, blockMaterial)
+            mesh.position.set(...center)
+            group.add(mesh)
+        }
+        // group.position.set(-gridX * voxelSize / 2, -gridY * voxelSize / 2, -gridZ * voxelSize / 2)
+        scene.add(group)
+        scene.add(new THREE.GridHelper(gridX * 2))
+
+        const trianglesCount = document.getElementById("trianglesCount")
+        document.getElementById('visibilityButton').addEventListener('click', () => {
+            blockMaterial.visible = !blockMaterial.visible
+            voxelModelMaterial.visible = !voxelModelMaterial.visible
+        });
+    </script>
+    <button id="visibilityButton" type="button">Toggle original model visibility</button>
+</body>
+
+</html>
